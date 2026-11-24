@@ -1,0 +1,6 @@
+model,r2,rmse,mae
+OLS linear,0.6007,10.3199,8.0332
+OLS linear + log(age),0.7986,7.3286,5.669
+GAM single fit,0.7889,7.5039,5.8805
+"BAGGED GAM (B=100, 80% subsample)",0.7887,7.5068,5.8794
+"GBM (reference, fits interactions)",0.8584,6.1454,4.5287
