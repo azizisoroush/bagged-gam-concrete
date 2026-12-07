@@ -60,7 +60,11 @@ A critical methodological finding is that **random row partitioning causes sever
 
 **Consequence:** When rows are split randomly (`--split row`), nearly every test mix design has already been observed during training at another age. The model is merely performing *1D curing-age interpolation along an established mix curve*, inflating test $R^2$ to **0.87 for GAM** and **0.96 for GBM**.
 
-By enforcing `--split mix`, whole concrete recipes are grouped and isolated. The task evaluates genuine *out-of-mix generalization* to newly designed formulations. As a result, test $R^2$ drops to **0.789 for GAM** and **0.858 for GBM**. Studies claiming $R^2 > 0.92$ on this dataset without mix-grouping are reporting over-optimistic transductive performance.
+By enforcing `--split mix`, whole concrete recipes are grouped and isolated via connected-component clustering (`mix_labels` + `connected_labels`, grouping rows whose 7 mix proportions agree within `--mix-tol 1.0`). The task then evaluates genuine *out-of-mix generalization* to newly designed formulations. As a result, test $R^2$ drops to **0.789 for GAM** and **0.858 for GBM**. Under a naive row split (seed 42), **183 of 206 test rows (89%)** belong to mixes already seen in the training set, whereas the mix-grouped split guarantees **0 of 210 test rows** overlap with training mixes. Studies claiming $R^2 > 0.92$ on this dataset without mix-grouping are reporting over-optimistic transductive performance.
+
+![Mix-Grouped vs. Naive Row Split](outputs/split_leakage_comparison.png)
+
+*Left: Out-of-sample $R^2$ inflation when switching from honest mix-grouped evaluation to naive random row splitting. Right: 89% of held-out rows in a random row split leak training mix recipes into the test set.*
 
 ### 2. Hydration Kinetics: Age Accounts for Dominant Nonlinearity
 
@@ -81,7 +85,11 @@ A bivariate regression on training data underscores this behavior:
 - Linear Age: $R^2 = 0.102$
 - Log-Transformed Age $\log(1 + \text{age})$: $R^2 = 0.299$
 
-Once $\log(1 + \text{age})$ is supplied, a standard linear OLS model achieves $R^2 = 0.799$, matching or slightly outperforming the 5-knot GAM ($R^2 = 0.789$). The non-age component functions in the GAM are remarkably close to linear slopes.
+Once $\log(1 + \text{age})$ is supplied, a standard linear OLS model achieves $R^2 = 0.799$, matching or slightly outperforming the 5-knot GAM ($R^2 = 0.789$). The non-age component functions in the GAM are remarkably close to linear slopes, confirming that curing kinetics—not complex 1D ingredient curvature—drive the linear baseline's shortfall.
+
+![Hydration Kinetics and Feature Nonlinearity](outputs/age_hydration_nonlinearity.png)
+
+*Left & Center: Bivariate training fits of compressive strength against raw age ($R^2 = 0.102$) versus $\log(1 + \text{age})$ ($R^2 = 0.299$). Right: $|r_{\text{Pearson}} - \rho_{\text{Spearman}}|$ across all eight features, isolating `age` (`0.267`) as the sole strongly nonlinear monotonic predictor.*
 
 ### 3. The Additive Ceiling vs. Gradient Boosting (Interaction Bottleneck)
 
@@ -92,7 +100,11 @@ On the honest mix-split, Gradient Boosted Trees outperform the Bagged GAM by **+
    This is a nonlinear quotient interaction between water, cement, slag, and fly ash.
 2. **Superplasticizer-Water Interaction**: Chemical superplasticizers disperse flocculated cement grains, altering the effective rheology and enabling lower water content.
 
-A strictly additive GAM $\hat{y} = \beta_0 + \sum_{j=1}^p f_j(x_j)$ cannot represent product or ratio interactions. The ~0.07 $R^2$ gap represents the empirical information bound of these cross-component interactions.
+A strictly additive GAM $\hat{y} = \beta_0 + \sum_{j=1}^p f_j(x_j)$ cannot represent product or ratio interactions. The ~0.07 $R^2$ gap represents the empirical information bound of these cross-component interactions. Inspecting held-out residuals against the water-to-binder ratio $w / (c + s + fa)$ highlights where tree splits capture nonlinear mixture-ratio regimes (especially at low $w/b \approx 0.25\text{--}0.35$ high-strength mixes with superplasticizer) that additive curves systematically miss.
+
+![Held-Out Residuals and Abrams' Law](outputs/residuals_and_abrams_law.png)
+
+*Left: Predicted vs. actual strength on the held-out mix split (Bagged GAM RMSE $= 7.51\text{ MPa}$ vs. HistGBM RMSE $= 6.15\text{ MPa}$). Center: Residual distribution narrowing from $\text{std} = 7.51\text{ MPa}$ (GAM) to $6.14\text{ MPa}$ (HistGBM). Right: Error advantage $|e_{\text{GAM}}| - |e_{\text{GBM}}|$ versus water-to-binder ratio, colored by superplasticizer dosage.*
 
 ### 4. Role of Bagging: Variance Reduction vs. Uncertainty Quantification
 
@@ -101,7 +113,11 @@ In terms of point-prediction accuracy, bagging is predictively neutral ($R^2 = 0
 - **Why bagging does not boost accuracy here**:
   Bootstrap aggregation reduces estimation variance ($\text{Var}(\bar{f}) = \rho \sigma^2 + \frac{1-\rho}{B}\sigma^2$). Here, $N \approx 820$ training rows inform $p = 28$ spline basis parameters ($N/p \approx 30$). With well-placed knots, the condition number of the design matrix is $\kappa \approx 6.8 \times 10^2$. The single GAM is already in an asymptotic low-variance state (member test $R^2$ standard deviation is just $0.0071$). The remaining prediction error is dominated by structural bias (omitted interaction terms) and experimental measurement noise, neither of which bagging eliminates.
 - **The true value of Bagging**:
-  Bagging delivers **pointwise empirical epistemic uncertainty bands** across the covariate domain without requiring Gaussian residual assumptions, asymptotic Fisher information approximations, or MCMC sampling.
+  Bagging delivers **pointwise empirical epistemic uncertainty bands** across the covariate domain without requiring Gaussian residual assumptions, asymptotic Fisher information approximations, or MCMC sampling. Overlaying the 2.5th–97.5th percentile ensemble spread on local training density (`train_share`) shows that bands tighten in well-sampled regimes and widen reliably where training data are sparse—such as 1-day curing (`1.85 MPa` width, `0.2%` data), low water (`3.53 MPa` width, `2.1%` data), and high fly ash replacement (`2.55 MPa` width, `4.8%` data).
+
+![Epistemic Uncertainty vs. Training Density](outputs/uncertainty_vs_density.png)
+
+*Individual bootstrap member curves (thin lines), bagged mean (solid line), and 2.5th–97.5th percentile bands plotted alongside local training data share (`orange bars`) for `age`, `water`, `fly_ash`, and `superplasticizer`.*
 
 ### 5. Numerical Stability & Knot Deduplication in Unpenalized Splines
 
@@ -186,9 +202,13 @@ bagged-gam-concrete/
 ├── bagged_gam_concrete.py        # Main execution script & model pipeline
 ├── test_bagged_gam.py            # Unit & verification test suite (11 test cases)
 └── outputs/
-    ├── component_bands.csv       # Pointwise f_j(x) values, 95% bands, and densities
-    ├── component_functions.png   # 2x4 visual panel of component functions
-    └── metrics.csv               # Test metrics for all evaluated models
+    ├── age_hydration_nonlinearity.png  # Raw vs. log1p(age) fits & Pearson-Spearman gaps
+    ├── component_bands.csv             # Pointwise f_j(x) values, 95% bands, and densities
+    ├── component_functions.png         # 2x4 visual panel of component functions
+    ├── metrics.csv                     # Test metrics for all evaluated models
+    ├── residuals_and_abrams_law.png    # GAM vs. HistGBM parity, residuals & w/b ratio
+    ├── split_leakage_comparison.png    # Mix-grouped vs. naive row split R2 & overlap
+    └── uncertainty_vs_density.png      # Ensemble band widths vs. local training density
 ```
 
 ---
